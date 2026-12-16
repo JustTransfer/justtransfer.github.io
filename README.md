@@ -72,7 +72,7 @@ JustTransfer utilizes the following cryptographic primitives:
 - `Ed25519` / `Ed25519ph`: A digital signature scheme used to optionally sign a transfer, ensuring its authenticity, integrity and non-repudiation. `Ed25519` signs the metadata, and `Ed25519ph` (pre-hashed, streaming) signs the metadata together with the file hash.
   - Public key size: 256 bits
   - Private key size: 512 bits
-- `X-Wing`: A hybrid post-quantum key encapsulation mechanism (ML-KEM-768 + X25519). An encryption key pair is generated for each account key (not in used).
+- `X-Wing`: A hybrid post-quantum key encapsulation mechanism (ML-KEM-768 + X25519). An encryption key pair is generated for each account key, but it is not currently used.
   - Public key size: 9728 bits (1216 bytes)
   - Private key size: 256 bits
 
@@ -117,16 +117,18 @@ To create a link transfer, the client performs the following steps:
 
 7. The server stores the data and returns the file ID of the transfer and the upload-URLs, which the client uses to upload the file in chunks. The client checks that the number of upload-URLs matches the number of chunks.
 8. The client initializes the global MAC with `key_mac` and the `full_auth_data`, which contains the encrypted filename, `nonce_filename`, the file ID, `max_downloads`, `lifetime`, `creation_time`, `file_size`, `chunk_size` and `is_signed`. If the transfer is signed, the client also initializes the signature (see [Link Transfer Signature](#link-transfer-signature)).
-9. The client splits the file into chunks of `chunk_size` bytes and performs the following steps for each chunk:
-   - Generate a random nonce `nonce_chunk`.
-   - Encrypt the chunk using AEGIS-256 with `key_file` and `nonce_chunk`.
-   - Prepend `nonce_chunk` to the encrypted chunk, which will be used for decryption later.
-   - Update the BLAKE2b-512 hash of the file with the encrypted chunk (including its nonce). todo blake not described before
-   - Upload the encrypted chunk to its upload-URL.
+9. The client initializes a BLAKE2b-512 hash state, which will produce `hash_file`, the hash of the whole encrypted file. This hash binds all encrypted chunks together and in order, so it can be authenticated by the global MAC (and the signature) once the upload is complete.
+10. The client splits the file into chunks of `chunk_size` bytes and performs the following steps for each chunk:
 
-10. The client finalizes the file hash `hash_file`, and computes the global MAC over `full_auth_data` and `hash_file`.
-11. The client terminates the transfer by sending the `etags` of the chunks, `hash_file`, the MAC, `is_signed`, and optionally the recipient's email and the signatures to the server, which finishes the transfer upload. The server returns an `auth_key`, which allows the owner to manage the transfer.
-12. The client displays the link to the user, using the transfer ID and the password.
+- Generate a random nonce `nonce_chunk`.
+- Encrypt the chunk using AEGIS-256 with `key_file` and `nonce_chunk`.
+- Prepend `nonce_chunk` to the encrypted chunk, which will be used for decryption later.
+- Update the BLAKE2b-512 hash state with the encrypted chunk (including its nonce).
+- Upload the encrypted chunk to its upload-URL.
+
+11. The client finalizes the BLAKE2b-512 hash, which gives `hash_file`, and computes the global MAC over `full_auth_data` and `hash_file`.
+12. The client terminates the transfer by sending the `etags` of the chunks, `hash_file`, the MAC, `is_signed`, and optionally the recipient's email and the signatures to the server, which finishes the transfer upload. The server returns an `auth_key`, which allows the owner to manage the transfer if they are logged in (see [Link Transfer Management](#link-transfer-management)).
+13. The client displays the link to the user, using the transfer ID and the password.
 
 > Note: Each chunk is authenticated individually by AEGIS-256. Any reordering, swapping, removal or addition of chunks is detected by the global MAC, as it covers the hash of all encrypted chunks in order.
 
@@ -160,7 +162,7 @@ To access a link transfer, the client performs the following steps:
 8. The client requests the download URL from the server, which returns a pre-signed URL for downloading the file.
 9. The client downloads the encrypted chunks in parallel using byte ranges, and processes them in order as follows:
    - Extract `nonce_chunk` from the beginning of the encrypted chunk.
-   - Update the BLAKE2b-512 hash of the file with the encrypted chunk.
+   - Update a BLAKE2b-512 hash state, initialized before the download, with the encrypted chunk (including its nonce).
    - Decrypt the chunk using AEGIS-256 with `key_file` and `nonce_chunk`, which also verifies its integrity.
    - Stream the decrypted chunk to the user.
 
@@ -184,11 +186,13 @@ When accessing a signed transfer, the server returns the sender's public signing
 
 ### Link Transfer Management
 
-When a transfer is created, the server returns an `auth_key` to the owner. With the `auth_key` and an authenticated account session, the owner can manage the transfer. The `auth_key` is stored encrypted in the owner's account (see [Saved Transfers](#saved-transfers)). todo false only if the user is connected
+When a transfer is created, the server returns an `auth_key` to the owner. With the `auth_key` and an authenticated account session, the owner can manage the transfer.
+
+If the owner is logged in when creating the transfer, the client saves the transfer in the owner's account, with the `auth_key` stored encrypted (see [Saved Transfers](#saved-transfers)). If the transfer is created without an account, the `auth_key` is not provided by the server, so the transfer cannot be managed and remains on the server until it expires or reaches its maximum number of downloads.
 
 The owner can perform the following operations:
 
-- Update the transfer: The owner can change the `max_downloads` and `lifetime` of the transfer. The client re-encrypts the filename with `key_file` and a new random `nonce_filename` with the updated authenticated data, recomputes the global MAC over the new `full_auth_data` and the existing `hash_file`, and re-signs the transfer if it is signed. The client then sends the new data to the server along with the `auth_key`. todo check re-encrypt the filename
+- Update the transfer: The owner can change the `max_downloads` and `lifetime` of the transfer. The client re-encrypts the filename with `key_file` and a new random `nonce_filename` with the updated authenticated data, recomputes the global MAC over the new `full_auth_data` and the existing `hash_file`, and re-signs the transfer if it is signed. The client then sends the new data to the server along with the `auth_key`.
 - Change the password: The client performs a new OPAQUE registration with the new password, and wraps the existing `key_file` and `key_mac` with the new `key_export` and new random nonces. The client sends the new registration record and the wrapped keys to the server along with the `auth_key`. The server replaces the password file and the wrapped keys, so the old link no longer gives access to the transfer. The file does not need to be re-encrypted.
 - Delete the transfer: The client sends a delete request to the server along with the `auth_key`, and the server deletes the transfer and its file.
 
@@ -222,8 +226,6 @@ Where `n` is the number of chunks and `d` is the number of possible nonces (whic
 $$
 n \approx 2^{112}
 $$
-
-todo check calculation
 
 This means that up to $2^{112}$ chunks can be securely encrypted with the same key and randomly generated nonces before the probability of a nonce collision becomes significant (greater than $2^{-32}$). As this limit is extremely large and practically unreachable, we can safely assume that nonce reuse will not occur under normal usage.
 
