@@ -397,3 +397,8 @@ To delete an account, the client performs the following steps:
 
 1. The client sends an account deletion request to the server.
 2. The server deletes all data associated with the account, including the user, keys, saved transfers and signed transfers (with their files), and cancels the subscription. Unsigned transfers are not linked to the account, so they remain on the server until they expire, but the user loses access to them through their account.
+
+---
+
+**Author:** Justin Ferrara  
+**Last updated:** 2026-12-16
