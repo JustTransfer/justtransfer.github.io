@@ -1,5 +1,8 @@
 # JustTransfer Whitepaper
 
+**Author:** Justin Ferrara  
+**Last updated:** 2026-12-16
+
 This page describes the security design of JustTransfer, which aims to provide an end-to-end secure link transfer service for large files.
 
 ## Table of Contents
