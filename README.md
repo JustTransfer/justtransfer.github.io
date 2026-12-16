@@ -26,9 +26,6 @@ This page describes the security design of JustTransfer, which aims to provide a
   - [Account Key Rotation](#account-key-rotation)
   - [Account Recovery](#account-recovery)
   - [Account Deletion](#account-deletion)
-- [Annex](#annex)
-  - [OPAQUE Register](#opaque-register)
-  - [OPAQUE Login](#opaque-login)
 
 ---
 
